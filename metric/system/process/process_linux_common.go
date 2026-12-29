@@ -250,7 +250,17 @@ func getEnvData(hostfs resolve.Resolver, pid int, filter func(string) bool) (map
 	return env, nil
 }
 
+// getMemData reads the memory usage of a process from /proc/[pid]/statm.
 func getMemData(hostfs resolve.Resolver, pid int) (ProcMemInfo, error) {
+	return readMemData(hostfs, pid, uint64(os.Getpagesize()))
+}
+
+// readMemData reads /proc/[pid]/statm and converts its sizes to bytes with the
+// given page size. statm reports size, rss and share in pages, and the page
+// size is a kernel property: 4096 on most architectures, but 16384 or 65536 on
+// some arm64 and loong64 kernels and 65536 on ppc64le. Converting with a
+// hard-coded 4096 made process memory look smaller by that ratio on such hosts.
+func readMemData(hostfs resolve.Resolver, pid int, pageSize uint64) (ProcMemInfo, error) {
 	// Memory data
 	state := ProcMemInfo{}
 	path := hostfs.Join("proc", strconv.Itoa(pid), "statm")
@@ -265,16 +275,16 @@ func getMemData(hostfs resolve.Resolver, pid int) (ProcMemInfo, error) {
 	if err != nil {
 		return state, fmt.Errorf("error parsing memory size %s: %w", fields[0], err)
 	}
-	state.Size = opt.UintWith(size << 12)
+	state.Size = opt.UintWith(size * pageSize)
 
 	rss, err := strconv.ParseUint(fields[1], 10, 64)
 	if err != nil {
 		return state, fmt.Errorf("error parsing memory rss %s: %w", fields[1], err)
 	}
-	state.Rss.Bytes = opt.UintWith(rss << 12)
+	state.Rss.Bytes = opt.UintWith(rss * pageSize)
 
 	share, _ := strconv.ParseUint(fields[2], 10, 64)
-	state.Share = opt.UintWith(share << 12)
+	state.Share = opt.UintWith(share * pageSize)
 
 	return state, nil
 }
